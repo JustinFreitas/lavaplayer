@@ -8,7 +8,7 @@ intellij-annotations = "26.1.0"
 # https://mvnrepository.com/artifact/tools.jackson.core/jackson-core
 jackson = "3.3.0"
 # https://mvnrepository.com/artifact/org.apache.httpcomponents.client5/httpclient5
-httpclient = "5.6.5"
+httpclient = "5.6.6"
 # https://mvnrepository.com/artifact/org.jsoup/jsoup
 jsoup = "1.24.1"
 # https://mvnrepository.com/artifact/net.iharder/base64
@@ -18,7 +18,7 @@ json = "20260814"
 # https://mvnrepository.com/artifact/com.github.walkyst/ibxm-fork
 ibxm-fork = "a75"
 # https://mvnrepository.com/artifact/org.mozilla/rhino-engine
-rhino-engine = "1.9.2"
+rhino-engine = "1.9.3"
 # https://mvnrepository.com/artifact/org.apache.groovy/groovy
 groovy = "5.1.4"
 # https://mvnrepository.com/artifact/org.spockframework/spock-core

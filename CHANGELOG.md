@@ -1,5 +1,16 @@
 # Change Log
 
+## [2.2.7_37] - 2026-12-11
+* Updated library `org.apache.httpcomponents.client5:httpclient5` to `5.6.6` (was `5.6.5`)
+* Updated library `org.mozilla:rhino-engine` to `1.9.3` (was `1.9.2`)
+* Updated Gradle Wrapper to `9.9.4` (was `9.9.3`)
+
+## [2.2.7_36] - 2026-12-09
+* Refreshed prebuilt native `connector` binaries (`win-x86-64`, `win-x86`, `linux-x86-64`, `linux-aarch64`, and `darwin`) against `mpg123 1.34.1`
+
+## [2.2.7_35] - 2026-12-07
+* Updated native codec `mpg123` to `1.34.1` (was `1.33.7`)
+
 ## [2.2.7_34] - 2026-12-03
 * Updated library `org.apache.groovy:groovy` to `5.1.4` (was `5.1.3`)
 * Updated Gradle Wrapper to `9.9.3` (was `9.9.2`)
