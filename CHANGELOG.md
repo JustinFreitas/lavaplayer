@@ -1,5 +1,8 @@
 # Change Log
 
+## [2.2.7_40] - 2026-12-17
+* Updated library `org.apache.httpcomponents.client5:httpclient5` to `5.7` (was `5.6.6`)
+
 ## [2.2.7_37] - 2026-12-11
 * Updated library `org.apache.httpcomponents.client5:httpclient5` to `5.6.6` (was `5.6.5`)
 * Updated library `org.mozilla:rhino-engine` to `1.9.3` (was `1.9.2`)
