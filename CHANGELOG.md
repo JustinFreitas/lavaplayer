@@ -1,5 +1,10 @@
 # Change Log
 
+## [2.2.7_41] - 2026-12-19
+* Updated library `ch.qos.logback:logback-classic` to `1.6.10` (was `1.6.8`)
+* Updated library `org.springframework.boot:spring-boot-autoconfigure` to `4.2.1` (was `4.2.0`)
+* Updated library `org.springframework.boot:spring-boot-configuration-processor` to `4.2.1` (was `4.2.0`)
+
 ## [2.2.7_40] - 2026-12-17
 * Updated library `org.apache.httpcomponents.client5:httpclient5` to `5.7` (was `5.6.6`)
 
