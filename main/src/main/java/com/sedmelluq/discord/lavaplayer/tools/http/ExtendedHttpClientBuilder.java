@@ -118,6 +118,7 @@ public class ExtendedHttpClientBuilder extends HttpClientBuilder {
             PoolConcurrencyPolicy.STRICT,
             PoolReusePolicy.LIFO,
             TimeValue.NEG_ONE_MILLISECOND,
+            null,
             connectionFactory
         );
     }

@@ -1,5 +1,9 @@
 # Change Log
 
+## [2.2.7_42] - 2026-12-19
+* Fixed `ExtendedHttpClientBuilder.createDefaultConnectionManager` to use the 6-argument `PoolingHttpClientConnectionManager` constructor for `httpclient5` `5.7` compatibility
+* Added `./gradlew test --no-daemon` validation gate to `.github/workflows/dependency-update.yml` before committing/merging automated dependency updates
+
 ## [2.2.7_41] - 2026-12-19
 * Updated library `ch.qos.logback:logback-classic` to `1.6.10` (was `1.6.8`)
 * Updated library `org.springframework.boot:spring-boot-autoconfigure` to `4.2.1` (was `4.2.0`)
