@@ -1,5 +1,9 @@
 # Change Log
 
+## [2.2.7_43] - 2026-12-23
+* Updated library `org.apache.groovy:groovy` to `5.1.5` (was `5.1.4`)
+* Updated plugin `org.ajoberstar.grgit` to `5.3.4` (was `5.3.3`)
+
 ## [2.2.7_42] - 2026-12-19
 * Fixed `ExtendedHttpClientBuilder.createDefaultConnectionManager` to use the 6-argument `PoolingHttpClientConnectionManager` constructor for `httpclient5` `5.7` compatibility
 * Added `./gradlew test --no-daemon` validation gate to `.github/workflows/dependency-update.yml` before committing/merging automated dependency updates
