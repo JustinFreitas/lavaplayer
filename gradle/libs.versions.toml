@@ -20,7 +20,7 @@ ibxm-fork = "a75"
 # https://mvnrepository.com/artifact/org.mozilla/rhino-engine
 rhino-engine = "1.9.3"
 # https://mvnrepository.com/artifact/org.apache.groovy/groovy
-groovy = "5.1.4"
+groovy = "5.1.5"
 # https://mvnrepository.com/artifact/org.spockframework/spock-core
 spock-core = "2.4-groovy-5.0"
 # https://mvnrepository.com/artifact/ch.qos.logback/logback-classic
@@ -37,7 +37,7 @@ junit-platform = "6.1.3"
 bytebuddy = "1.18.17"
 objenesis = "3.6"
 # https://mvnrepository.com/artifact/org.ajoberstar.grgit/grgit-gradle
-grgit = "5.3.3"
+grgit = "5.3.4"
 # https://mvnrepository.com/artifact/de.undercouch/gradle-download-task
 download = "5.7.0"
 # https://mvnrepository.com/artifact/org.jacoco/org.jacoco.agent
