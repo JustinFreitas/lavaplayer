@@ -82,6 +82,13 @@ jobs:
           ref: ${{ needs.check-dependencies.outputs.branch_name }}
           token: ${{ secrets.PIPELINE_PAT || secrets.GITHUB_TOKEN }}
 
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          pacboy: gcc:p cmake:p ninja:p
+
       - name: Setup Java
         uses: actions/setup-java@v6
         with:
@@ -92,8 +99,64 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Build natives (Windows)
-        run: ./gradlew :natives:compileNatives --no-daemon
+      - name: Download native sources (Windows)
+        shell: cmd
+        run: gradlew.bat :natives:load --no-daemon
+
+      - name: Build natives (Windows MSYS2 static mpg123)
+        shell: msys2 {0}
+        env:
+          CMAKE_GENERATOR: Ninja
+          CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+        run: |
+          get_ver() {
+            sed -nE "s/^$1[[:space:]]*=[[:space:]]*\"([^\"]+)\".*/\1/p" gradle/libs.versions.toml | head -n 1
+          }
+          OPUS_VERSION="$(get_ver opus)"
+          MPG123_VERSION="$(get_ver mpg123)"
+          OGG_VERSION="$(get_ver ogg)"
+          VORBIS_VERSION="$(get_ver vorbis)"
+          SAMPLERATE_VERSION="$(get_ver samplerate)"
+          FDK_AAC_VERSION="$(get_ver fdk-aac)"
+
+          NATIVES_DIR="$(cygpath -m '${{ github.workspace }}')/natives"
+          export DIST_DIR="$(cygpath -m '${{ github.workspace }}')/natives-publish/src/main/resources/natives/win-x86-64"
+          export JAVA_HOME="$(cygpath -m "$JAVA_HOME")"
+          BUILD_DIR="$NATIVES_DIR/build/win-x86-64"
+          rm -rf "$BUILD_DIR"
+          mkdir -p "$DIST_DIR" "$BUILD_DIR"
+          # Ensure stale dynamic libmpg123-0.dll is absent so smoke tests prove static linkage
+          rm -f "$DIST_DIR/libmpg123-0.dll"
+
+          cd "$BUILD_DIR"
+          cmake "$NATIVES_DIR" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DOPUS_VERSION="$OPUS_VERSION" \
+            -DMPG123_VERSION="$MPG123_VERSION" \
+            -DOGG_VERSION="$OGG_VERSION" \
+            -DVORBIS_VERSION="$VORBIS_VERSION" \
+            -DSAMPLERATE_VERSION="$SAMPLERATE_VERSION" \
+            -DFDK_AAC_VERSION="$FDK_AAC_VERSION"
+          cmake --build . -j"$(nproc)"
+
+      - name: Check imported DLLs (Windows)
+        shell: msys2 {0}
+        run: |
+          OBJDUMP=objdump
+          command -v llvm-objdump > /dev/null && OBJDUMP=llvm-objdump
+          LIB="natives-publish/src/main/resources/natives/win-x86-64/connector.dll"
+          IMPORTS=$($OBJDUMP -p "$LIB" | awk '/DLL Name:/ { print tolower($3) }' | sort -u)
+          echo "win-x86-64 imports: $(echo $IMPORTS)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if echo "$IMPORTS" | grep -qvE '^(kernel32|user32|advapi32|shlwapi|msvcrt|ucrtbase|api-ms-win-[a-z0-9-]+)\.dll$'; then
+            echo "::error::connector.dll depends on a non-system DLL"
+            exit 1
+          fi
+
+      - name: Smoke test natives (Windows)
+        shell: bash
+        env:
+          LAVAPLAYER_REQUIRE_NATIVES: "true"
+        run: ./gradlew :main:test --tests "*NativeSmokeTest" --no-daemon
 
       - name: Upload Windows connector
         uses: actions/upload-artifact@v7
@@ -104,7 +167,7 @@ jobs:
   build-natives-linux:
     needs: check-dependencies
     if: needs.check-dependencies.outputs.updated == 'true' && needs.check-dependencies.outputs.natives_updated == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -123,19 +186,99 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Install build tools
+      - name: Build natives (Linux via Docker manylinux)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake build-essential automake autoconf libtool
+          docker run --rm \
+            -v ${{ github.workspace }}:/workspace \
+            -v $JAVA_HOME:/jdk \
+            -w /workspace \
+            -e CMAKE_POLICY_VERSION_MINIMUM='3.5' \
+            -e JAVA_HOME=/jdk \
+            quay.io/pypa/manylinux2014_x86_64 \
+            bash -c 'export PATH="/jdk/bin:$PATH" && ./gradlew :natives:compileNatives --no-daemon'
+          sudo chown -R "$(id -u):$(id -g)" "${{ github.workspace }}"
 
-      - name: Build natives (Linux)
-        run: ./gradlew :natives:compileNatives --no-daemon
+      - name: Check required glibc version (Linux)
+        env:
+          MAX_GLIBC: GLIBC_2.17
+        run: |
+          LIB="natives-publish/src/main/resources/natives/linux-x86-64/libconnector.so"
+          REQUIRED=$(objdump -T "$LIB" | grep -o 'GLIBC_[0-9][0-9.]*' | sort -uV | tail -1)
+          echo "linux-x86-64 requires ${REQUIRED:-no versioned glibc symbols}" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ -n "$REQUIRED" ] && [ "$(printf '%s\n%s\n' "$REQUIRED" "$MAX_GLIBC" | sort -V | tail -1)" != "$MAX_GLIBC" ]; then
+            echo "::error::linux-x86-64 requires $REQUIRED, newer than $MAX_GLIBC. Symbols:"
+            objdump -T "$LIB" | grep -E "\(?$REQUIRED\)?" || true
+            exit 1
+          fi
+
+      - name: Smoke test natives (Linux)
+        env:
+          LAVAPLAYER_REQUIRE_NATIVES: "true"
+        run: ./gradlew :main:test --tests "*NativeSmokeTest" --no-daemon
 
       - name: Upload Linux connector
         uses: actions/upload-artifact@v7
         with:
           name: connector-linux-x86-64
           path: natives-publish/src/main/resources/natives/linux-x86-64/libconnector.so
+
+  build-natives-linux-arm64:
+    needs: check-dependencies
+    if: needs.check-dependencies.outputs.updated == 'true' && needs.check-dependencies.outputs.natives_updated == 'true'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.check-dependencies.outputs.branch_name }}
+          token: ${{ secrets.PIPELINE_PAT || secrets.GITHUB_TOKEN }}
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: 25
+          cache: gradle
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Build natives (Linux ARM64 via Docker manylinux)
+        run: |
+          docker run --rm \
+            -v ${{ github.workspace }}:/workspace \
+            -v $JAVA_HOME:/jdk \
+            -w /workspace \
+            -e CMAKE_POLICY_VERSION_MINIMUM='3.5' \
+            -e JAVA_HOME=/jdk \
+            quay.io/pypa/manylinux2014_aarch64 \
+            bash -c 'export PATH="/jdk/bin:$PATH" && ./gradlew :natives:compileNatives --no-daemon'
+          sudo chown -R "$(id -u):$(id -g)" "${{ github.workspace }}"
+
+      - name: Check required glibc version (Linux ARM64)
+        env:
+          MAX_GLIBC: GLIBC_2.17
+        run: |
+          LIB="natives-publish/src/main/resources/natives/linux-aarch64/libconnector.so"
+          REQUIRED=$(objdump -T "$LIB" | grep -o 'GLIBC_[0-9][0-9.]*' | sort -uV | tail -1)
+          echo "linux-aarch64 requires ${REQUIRED:-no versioned glibc symbols}" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ -n "$REQUIRED" ] && [ "$(printf '%s\n%s\n' "$REQUIRED" "$MAX_GLIBC" | sort -V | tail -1)" != "$MAX_GLIBC" ]; then
+            echo "::error::linux-aarch64 requires $REQUIRED, newer than $MAX_GLIBC. Symbols:"
+            objdump -T "$LIB" | grep -E "\(?$REQUIRED\)?" || true
+            exit 1
+          fi
+
+      - name: Smoke test natives (Linux ARM64)
+        env:
+          LAVAPLAYER_REQUIRE_NATIVES: "true"
+        run: ./gradlew :main:test --tests "*NativeSmokeTest" --no-daemon
+
+      - name: Upload Linux ARM64 connector
+        uses: actions/upload-artifact@v7
+        with:
+          name: connector-linux-aarch64
+          path: natives-publish/src/main/resources/natives/linux-aarch64/libconnector.so
 
   build-natives-macos:
     needs: check-dependencies
@@ -163,7 +306,14 @@ jobs:
         run: brew install automake autoconf libtool
 
       - name: Build natives (macOS)
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: '3.5'
         run: ./gradlew :natives:compileNatives --no-daemon
+
+      - name: Smoke test natives (macOS)
+        env:
+          LAVAPLAYER_REQUIRE_NATIVES: "true"
+        run: ./gradlew :main:test --tests "*NativeSmokeTest" --no-daemon
 
       - name: Upload macOS connector
         uses: actions/upload-artifact@v7
@@ -172,7 +322,7 @@ jobs:
           path: natives-publish/src/main/resources/natives/darwin/libconnector.dylib
 
   release:
-    needs: [check-dependencies, build-natives-windows, build-natives-linux, build-natives-macos]
+    needs: [check-dependencies, build-natives-windows, build-natives-linux, build-natives-linux-arm64, build-natives-macos]
     if: always() && needs.check-dependencies.result == 'success' && needs.check-dependencies.outputs.updated == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -203,6 +353,13 @@ jobs:
           name: connector-linux-x86-64
           path: natives-publish/src/main/resources/natives/linux-x86-64
 
+      - name: Download Linux ARM64 connector
+        if: needs.check-dependencies.outputs.natives_updated == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: connector-linux-aarch64
+          path: natives-publish/src/main/resources/natives/linux-aarch64
+
       - name: Download macOS connector
         if: needs.check-dependencies.outputs.natives_updated == 'true'
         uses: actions/download-artifact@v8
@@ -216,7 +373,9 @@ jobs:
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           
           if [ "${{ needs.check-dependencies.outputs.natives_updated }}" = "true" ]; then
-            git add natives-publish/src/main/resources/natives/
+            rm -f natives-publish/src/main/resources/natives/win-x86-64/libmpg123-0.dll
+            git add -u natives-publish/src/main/resources/natives/
+            git add -f natives-publish/src/main/resources/natives/
             git commit -m "chore(natives): commit rebuilt native binaries" || true
           fi
           

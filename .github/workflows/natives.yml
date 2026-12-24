@@ -5,10 +5,8 @@ name: Build Natives
 # natives-publish/src/main/resources/natives/<identifier>/, so this workflow is
 # the reproducible way to refresh them.
 #
-# Only the host-native targets the build script supports are covered here
-# (win-x86-64, win-x86, linux-x86-64, linux-aarch64, darwin). The remaining
-# cross-compiled variants (linux 32-bit arm/x86 and musl targets) are not
-# produced by natives/natives.gradle and would need dedicated cross-compilation.
+# Only the 4 actively maintained 7-arg ABI targets are covered here
+# (win-x86-64, linux-x86-64, linux-aarch64, darwin).
 
 on:
   workflow_dispatch:
@@ -51,6 +49,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Setup MSYS2 (Windows)
+        if: matrix.identifier == 'win-x86-64'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          pacboy: gcc:p cmake:p ninja:p
+
       - name: Setup Java
         uses: actions/setup-java@v6
         with:
@@ -61,8 +67,50 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Build natives (Windows/macOS)
-        if: runner.os != 'Linux'
+      - name: Download native sources (Windows)
+        if: matrix.identifier == 'win-x86-64'
+        shell: cmd
+        run: gradlew.bat :natives:load --no-daemon
+
+      - name: Build natives (Windows MSYS2 static mpg123)
+        if: matrix.identifier == 'win-x86-64'
+        shell: msys2 {0}
+        env:
+          CMAKE_GENERATOR: Ninja
+          CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+        run: |
+          get_ver() {
+            sed -nE "s/^$1[[:space:]]*=[[:space:]]*\"([^\"]+)\".*/\1/p" gradle/libs.versions.toml | head -n 1
+          }
+          OPUS_VERSION="$(get_ver opus)"
+          MPG123_VERSION="$(get_ver mpg123)"
+          OGG_VERSION="$(get_ver ogg)"
+          VORBIS_VERSION="$(get_ver vorbis)"
+          SAMPLERATE_VERSION="$(get_ver samplerate)"
+          FDK_AAC_VERSION="$(get_ver fdk-aac)"
+
+          NATIVES_DIR="$(cygpath -m '${{ github.workspace }}')/natives"
+          export DIST_DIR="$(cygpath -m '${{ github.workspace }}')/natives-publish/src/main/resources/natives/win-x86-64"
+          export JAVA_HOME="$(cygpath -m "$JAVA_HOME")"
+          BUILD_DIR="$NATIVES_DIR/build/win-x86-64"
+          rm -rf "$BUILD_DIR"
+          mkdir -p "$DIST_DIR" "$BUILD_DIR"
+          # Ensure stale dynamic libmpg123-0.dll is absent so smoke tests prove static linkage
+          rm -f "$DIST_DIR/libmpg123-0.dll"
+
+          cd "$BUILD_DIR"
+          cmake "$NATIVES_DIR" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DOPUS_VERSION="$OPUS_VERSION" \
+            -DMPG123_VERSION="$MPG123_VERSION" \
+            -DOGG_VERSION="$OGG_VERSION" \
+            -DVORBIS_VERSION="$VORBIS_VERSION" \
+            -DSAMPLERATE_VERSION="$SAMPLERATE_VERSION" \
+            -DFDK_AAC_VERSION="$FDK_AAC_VERSION"
+          cmake --build . -j"$(nproc)"
+
+      - name: Build natives (macOS)
+        if: runner.os == 'macOS'
         # The bundled CMakeLists declare cmake_minimum_required(VERSION 3.15);
         # CMAKE_POLICY_VERSION_MINIMUM keeps CMake 4 runners from rejecting any
         # older minimums pulled in from downloaded codec sources.
@@ -81,6 +129,7 @@ jobs:
             -e JAVA_HOME=/jdk \
             ${{ matrix.manylinux_image }} \
             bash -c 'export PATH="/jdk/bin:$PATH" && ./gradlew :natives:compileNatives --no-daemon'
+          sudo chown -R "$(id -u):$(id -g)" "${{ github.workspace }}"
 
       - name: Verify connector was produced
         shell: bash
@@ -98,19 +147,45 @@ jobs:
             file "$target"
           fi
 
+      - name: Check required glibc version (Linux)
+        if: runner.os == 'Linux'
+        env:
+          MAX_GLIBC: GLIBC_2.17
+        run: |
+          LIB="natives-publish/src/main/resources/natives/${{ matrix.identifier }}/${{ matrix.library }}"
+          REQUIRED=$(objdump -T "$LIB" | grep -o 'GLIBC_[0-9][0-9.]*' | sort -uV | tail -1)
+          echo "${{ matrix.identifier }} requires ${REQUIRED:-no versioned glibc symbols}" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ -n "$REQUIRED" ] && [ "$(printf '%s\n%s\n' "$REQUIRED" "$MAX_GLIBC" | sort -V | tail -1)" != "$MAX_GLIBC" ]; then
+            echo "::error::${{ matrix.identifier }} requires $REQUIRED, newer than $MAX_GLIBC. Symbols:"
+            objdump -T "$LIB" | grep -E "\(?$REQUIRED\)?" || true
+            exit 1
+          fi
+
+      - name: Check imported DLLs (Windows)
+        if: matrix.identifier == 'win-x86-64'
+        shell: msys2 {0}
+        run: |
+          OBJDUMP=objdump
+          command -v llvm-objdump > /dev/null && OBJDUMP=llvm-objdump
+          LIB="natives-publish/src/main/resources/natives/win-x86-64/connector.dll"
+          IMPORTS=$($OBJDUMP -p "$LIB" | awk '/DLL Name:/ { print tolower($3) }' | sort -u)
+          echo "win-x86-64 imports: $(echo $IMPORTS)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if echo "$IMPORTS" | grep -qvE '^(kernel32|user32|advapi32|shlwapi|msvcrt|ucrtbase|api-ms-win-[a-z0-9-]+)\.dll$'; then
+            echo "::error::connector.dll depends on a non-system DLL"
+            exit 1
+          fi
+
+      - name: Smoke test natives
+        shell: bash
+        env:
+          LAVAPLAYER_REQUIRE_NATIVES: "true"
+        run: ./gradlew :main:test --tests "*NativeSmokeTest" --no-daemon
+
       - name: Upload native library
         uses: actions/upload-artifact@v7
         with:
           name: connector-${{ matrix.identifier }}
           path: natives-publish/src/main/resources/natives/${{ matrix.identifier }}/
-          if-no-files-found: error
-
-      - name: Upload native library (win-x86)
-        if: matrix.identifier == 'win-x86-64'
-        uses: actions/upload-artifact@v7
-        with:
-          name: connector-win-x86
-          path: natives-publish/src/main/resources/natives/win-x86/
           if-no-files-found: error
 
   open-pr:
@@ -133,12 +208,14 @@ jobs:
 
       - name: Copy natives into natives-publish
         run: |
+          rm -f natives-publish/src/main/resources/natives/win-x86-64/libmpg123-0.dll
           for dir in downloaded-natives/connector-*; do
             target="${dir#downloaded-natives/connector-}"
             mkdir -p "natives-publish/src/main/resources/natives/${target}"
             cp -f "${dir}"/* "natives-publish/src/main/resources/natives/${target}/"
           done
           rm -rf downloaded-natives
+          git add -u natives-publish/src/main/resources/natives/
           git add -f natives-publish/src/main/resources/natives/
 
       - name: Create Pull Request
@@ -148,4 +225,4 @@ jobs:
           branch: 'chore/refresh-natives'
           delete-branch: true
           title: 'chore(natives): refresh prebuilt native binaries'
-          body: 'Automatically refreshed `win-x86-64`, `win-x86`, `linux-x86-64`, `linux-aarch64`, and `darwin` native binaries via `Build Natives` workflow.'
+          body: 'Automatically refreshed `win-x86-64` (static libmpg123), `linux-x86-64`, `linux-aarch64`, and `darwin` native binaries via `Build Natives` workflow.'

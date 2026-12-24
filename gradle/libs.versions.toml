@@ -76,6 +76,7 @@ groovy = { group = "org.apache.groovy", name = "groovy", version.ref = "groovy" 
 spock-core = { group = "org.spockframework", name = "spock-core", version.ref = "spock-core" }
 logback-classic = { group = "ch.qos.logback", name = "logback-classic", version.ref = "logback-classic" }
 junit-platform-launcher = { group = "org.junit.platform", name = "junit-platform-launcher", version.ref = "junit-platform" }
+junit-jupiter = { group = "org.junit.jupiter", name = "junit-jupiter", version.ref = "junit-platform" }
 byte-buddy = { group = "net.bytebuddy", name = "byte-buddy", version.ref = "bytebuddy" }
 byte-buddy-agent = { group = "net.bytebuddy", name = "byte-buddy-agent", version.ref = "bytebuddy" }
 objenesis = { group = "org.objenesis", name = "objenesis", version.ref = "objenesis" }

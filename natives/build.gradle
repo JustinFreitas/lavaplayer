@@ -176,7 +176,7 @@ tasks.register('load') {
             }
         }
 
-        if (!Os.isFamily(Os.FAMILY_WINDOWS) && !file("$projectDir/mp3/mpg123-${mpg123Version}").exists()) {
+        if (!file("$projectDir/mp3/mpg123-${mpg123Version}").exists()) {
             def downloadPath = "${layout.buildDirectory.get()}/tmp/mpg123-${mpg123Version}.tar.bz2"
 
             downloadFromMirrors([
@@ -191,88 +191,6 @@ tasks.register('load') {
             }
         }
     }
-}
-
-ext.msBuildPath = null
-
-def getMsBuildLocation() {
-    if (ext.msBuildPath == null) {
-        def vswhere = new File(System.getenv("ProgramFiles(x86)"),
-            "Microsoft Visual Studio/Installer/vswhere.exe")
-
-        def outStream = new StringBuilder()
-        def errStream = new StringBuilder()
-        def process = [vswhere.absolutePath, "-products", "*", "-latest", "-find",
-            "MSBuild/**/Bin/MSBuild.exe"].execute()
-        process.consumeProcessOutput(outStream, errStream)
-        process.waitFor()
-
-        def msbuild = outStream.toString().readLines().find { !it.trim().isEmpty() }?.trim()
-        if (msbuild == null || !new File(msbuild).exists()) {
-            throw new IllegalStateException("Could not locate MSBuild.exe via vswhere: $errStream")
-        }
-
-        ext.msBuildPath = msbuild
-    }
-
-    return ext.msBuildPath
-}
-
-def findVcTool(name) {
-    def vswhere = new File(System.getenv("ProgramFiles(x86)"),
-        "Microsoft Visual Studio/Installer/vswhere.exe")
-
-    def outStream = new StringBuilder()
-    def errStream = new StringBuilder()
-    def process = [vswhere.absolutePath, "-products", "*", "-latest", "-find",
-        "VC/Tools/MSVC/**/bin/Hostx64/x64/${name}"].execute()
-    process.consumeProcessOutput(outStream, errStream)
-    process.waitFor()
-
-    def tool = outStream.toString().readLines().find { !it.trim().isEmpty() }?.trim()
-    if (tool == null || !new File(tool).exists()) {
-        throw new IllegalStateException("Could not locate ${name} via vswhere: $errStream")
-    }
-
-    return tool
-}
-
-// mpg123 is shipped as a prebuilt DLL on Windows rather than compiled from
-// source; synthesize the import library the connector links against from that
-// DLL's export table so libs/<bits>/mpg123.lib is always present for the link.
-def generateMpg123ImportLibOnWindows(String bitsDir = "64", String targetIdentifier = "win-x86-64", String machineArch = "x64") {
-    def base = file("$projectDir/libs/${bitsDir}")
-    base.mkdirs()
-
-    def dll = file("${project(':natives-publish').projectDir}" +
-        "/src/main/resources/natives/${targetIdentifier}/libmpg123-0.dll")
-    if (!dll.exists()) {
-        throw new IllegalStateException("Prebuilt mpg123 DLL not found: $dll")
-    }
-
-    def dumpbin = findVcTool("dumpbin.exe")
-    def lib = findVcTool("lib.exe")
-
-    def exports = new StringBuilder()
-    def dumpProcess = [dumpbin, "/exports", dll.absolutePath].execute()
-    dumpProcess.consumeProcessOutput(exports, new StringBuilder())
-    dumpProcess.waitFor()
-
-    def names = exports.toString().readLines().findResults { line ->
-        def matcher = line =~ /^\s+\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]{8}\s+(\S+)/
-        matcher ? matcher[0][1] : null
-    }
-    if (names.isEmpty()) {
-        throw new IllegalStateException("No exports found in $dll")
-    }
-
-    def defFile = new File(base, "mpg123.def")
-    defFile.text = (["EXPORTS"] + names).join(System.lineSeparator())
-
-    def libProcess = [lib, "/def:${defFile.absolutePath}", "/machine:${machineArch}",
-        "/name:libmpg123-0.dll", "/out:${new File(base, "mpg123.lib").absolutePath}"].
-        execute()
-    waitForAndCheckSuccess(libProcess, "mpg123 import lib (${targetIdentifier})")
 }
 
 static def waitForAndCheckSuccess(process, name) {
@@ -313,7 +231,8 @@ def buildMpg123OnLinux(force) {
         def mpgDir = file("$projectDir/mp3/mpg123-${mpg123Version}")
         def overrides = autotoolsNoOpOverrides()
 
-        def flags = "-fPIC -O3 -fdata-sections -ffunction-sections"
+        def archFlags = isArm64Host() ? "" : "-march=x86-64 -mtune=generic "
+        def flags = "${archFlags}-fPIC -O3 -fdata-sections -ffunction-sections"
         def cpu = isArm64Host() ? 'aarch64' : 'x86-64'
         def process = (['sh', './configure', '--enable-static'] + withCpuArgs(cpu) + ['--with-pic', "CFLAGS=$flags", "CXXFLAGS=$flags"] + overrides).
             execute(null as String[], mpgDir)
@@ -346,7 +265,8 @@ def buildMpg123MacSlice(String archFlag, String hostTriple, String cpuType, Stri
         def mpgDir = file("$projectDir/mp3/mpg123-${mpg123Version}")
         def overrides = autotoolsNoOpOverrides()
         def buildTriple = System.getProperty("os.arch") == "aarch64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin"
-        def cflags = "-arch ${archFlag} -fPIC -O3 -fdata-sections -ffunction-sections"
+        def archFlags = archFlag == "x86_64" ? "-march=x86-64 -mtune=generic " : ""
+        def cflags = "-arch ${archFlag} ${archFlags}-fPIC -O3 -fdata-sections -ffunction-sections"
 
         def process = ([
             'sh', './configure',
@@ -394,8 +314,7 @@ def prepareOggOnLinux(force) {
 
 def prepareBuilds(force) {
     if (Os.isFamily(Os.FAMILY_WINDOWS)) {
-        generateMpg123ImportLibOnWindows("64", "win-x86-64", "x64")
-        generateMpg123ImportLibOnWindows("32", "win-x86", "x86")
+        // libmpg123 is compiled statically from source via CMake on Windows.
     } else if (Os.isFamily(Os.FAMILY_MAC)) {
         prepareOggOnLinux(force)
         buildMpg123MacSlice("x86_64", "x86_64-apple-darwin", "x86-64", "darwin-x86_64", force)
@@ -493,27 +412,4 @@ if (Os.isFamily(Os.FAMILY_MAC)) {
     ]
 
     createBuildTask(tasks, buildTaskConfig)
-}
-
-if (Os.isFamily(Os.FAMILY_WINDOWS)) {
-    def libs32Dir = file("$projectDir/libs/32").absolutePath.replace('\\', '/')
-    def win32TaskConfig = [
-        buildBase      : layout.buildDirectory.get(),
-        projectBase    : projectDir,
-        deployBase     : project(':natives-publish').projectDir,
-        setupDependency: tasks.named('connector-64-setup'),
-        compileTask    : tasks.named('compileNatives'),
-        checkTask      : tasks.named('checkNatives'),
-        taskBase       : 'connector-32',
-        parameters     : [
-            'identifier'    : 'win-x86',
-            'library'       : 'connector.dll',
-            'setupArguments': ['-DCMAKE_BUILD_TYPE=Release', '-A', 'Win32'],
-            'buildArguments': ['--config', 'Release'],
-            'env'           : [:]
-        ],
-        cmakeArguments : cmakeVersionArguments + ["-DMPG123_LIB_DIR=${libs32Dir}".toString()],
-        name           : 'connector'
-    ]
-    createBuildTask(tasks, win32TaskConfig)
 }

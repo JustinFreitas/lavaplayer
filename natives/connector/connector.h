@@ -8,7 +8,7 @@
 #define CONNECTOR_EXPORT JNIEXPORT
 #endif
 
-#ifdef _MSC_VER
+#if defined(_MSC_VER) && !defined(MPG123_STATIC)
 #define CONNECTOR_IMPORT __declspec(dllimport)
 #else
 #define CONNECTOR_IMPORT
